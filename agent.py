@@ -9,16 +9,24 @@ from abc import ABC, abstractmethod
 
 
 class Tool:
-    """Tool that an agent can use"""
-    def __init__(self, name: str, description: str, func: Callable):
+    """Tool that an agent can use
+
+    Supports default arguments so tools can be executed without explicit params.
+    """
+    def __init__(self, name: str, description: str, func: Callable, default_args: Optional[Dict[str, Any]] = None):
         self.name = name
         self.description = description
         self.func = func
+        self.default_args = default_args or {}
     
     def execute(self, **kwargs) -> str:
+        # Merge provided kwargs over defaults
+        params = {**self.default_args, **kwargs}
         try:
-            result = self.func(**kwargs)
+            result = self.func(**params)
             return str(result)
+        except TypeError as e:
+            return f"TypeError: {str(e)}"
         except Exception as e:
             return f"Error: {str(e)}"
 
@@ -26,8 +34,8 @@ class Tool:
 class Memory:
     """Agent memory system"""
     def __init__(self):
-        self.short_term = []
-        self.long_term = {}
+        self.short_term: List[Dict[str, Any]] = []
+        self.long_term: Dict[str, Any] = {}
     
     def add_memory(self, key: str, value: Any, long_term: bool = False):
         if long_term:
@@ -48,7 +56,7 @@ class Agent(ABC):
         self.name = name
         self.tools = {tool.name: tool for tool in (tools or [])}
         self.memory = Memory()
-        self.task_history = []
+        self.task_history: List[str] = []
     
     @abstractmethod
     def think(self, task: str) -> Dict[str, Any]:
@@ -86,18 +94,24 @@ class SimpleAgent(Agent):
         """Simple reasoning: identify task and required tools"""
         return {
             "task": task,
+            # By default ask to use all available tools; a real agent would be selective
             "tools_needed": list(self.tools.keys()),
-            "plan": f"Execute task: {task}"
+            "plan": f"Execute task: {task}",
+            # optional tool-specific params
+            "tool_params": {}
         }
     
     def act(self, action: Dict[str, Any]) -> str:
         """Execute the action"""
-        task = action["task"]
-        results = []
+        task = action.get("task", "")
+        tool_params: Dict[str, Dict[str, Any]] = action.get("tool_params", {})
+        results: List[str] = []
         
-        for tool_name in action["tools_needed"]:
-            if tool_name in self.tools:
-                result = self.tools[tool_name].execute()
+        for tool_name in action.get("tools_needed", []):
+            tool = self.tools.get(tool_name)
+            if tool:
+                params = tool_params.get(tool_name, {})
+                result = tool.execute(**params)
                 results.append(f"{tool_name}: {result}")
         
         return "\n".join(results) if results else f"Completed: {task}"
@@ -122,13 +136,14 @@ class PlanningAgent(Agent):
     
     def act(self, action: Dict[str, Any]) -> str:
         """Execute plan step by step"""
-        steps = action["steps"]
-        results = []
+        steps = action.get("steps", [])
+        results: List[str] = []
         
         for i, step in enumerate(steps, 1):
             results.append(f"Step {i}: {step}")
             # Execute tools if available
             for tool in self.tools.values():
+                # Use tool's defaults; a planner could provide params per step
                 result = tool.execute()
                 results.append(f"  └─ {tool.name}: {result}")
         
@@ -154,7 +169,7 @@ class MultiAgent:
     
     def broadcast_task(self, task: str) -> Dict[str, str]:
         """Send task to all agents"""
-        results = {}
+        results: Dict[str, str] = {}
         for name, agent in self.agents.items():
             results[name] = agent.execute_task(task)
         return results
@@ -175,17 +190,17 @@ def fetch_data(source: str = "api") -> str:
     return f"Data fetched from {source}"
 
 
-def process_data(data: str) -> str:
+def process_data(data: str = "") -> str:
     """Process data"""
     return f"Processed: {data}"
 
 
 # Usage Example
 if __name__ == "__main__":
-    # Create tools
-    calc_tool = Tool("calculator", "Perform math operations", calculate)
-    fetch_tool = Tool("data_fetcher", "Fetch data", fetch_data)
-    process_tool = Tool("processor", "Process data", process_data)
+    # Create tools with sensible defaults so they can be called without params
+    calc_tool = Tool("calculator", "Perform math operations", calculate, default_args={"a": 2, "b": 3, "operation": "add"})
+    fetch_tool = Tool("data_fetcher", "Fetch data", fetch_data, default_args={"source": "api"})
+    process_tool = Tool("processor", "Process data", process_data, default_args={"data": "sample payload"})
     
     # Create agents
     simple_agent = SimpleAgent("SimpleBot", [calc_tool, fetch_tool])
